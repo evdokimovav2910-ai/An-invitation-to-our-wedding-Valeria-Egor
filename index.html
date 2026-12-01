@@ -642,57 +642,64 @@ h2{font-family:var(--script);font-weight:400;font-size:clamp(3rem,2rem + 6vw,6re
   }
   cal.innerHTML = html;
 
-  // --- ПЕРСОНАЛИЗАЦИЯ ИМЕНИ ---
-  // Читаем имя(ена) из ссылки. Понимаем:
-  //   ?name=Анна                     — одиночное имя
-  //   ?name=Анна%20и%20Петр          — пробелы как %20 или +
-  //   ?name=Анна%20%26%20Петр        — амперсанд, закодированный как %26
-  //   ?name=Анна & Петр              — сырой амперсанд: хвост без ключа считаем продолжением имени
-  //   ?name=Анна,%20Мария            — запятая как разделитель
-  //   ?name=Анна&name=Петр           — повторяющиеся параметры name (или names/guest/guests)
-  //   ?name=семья%20Ерофеевых        — «Дорогая семья Ерофеевых!»
+    // --- ПЕРСОНАЛИЗАЦИЯ ИМЕНИ ---
+  // Поддерживаемые форматы:
+  //   ?name=Анна                 → «Дорогая Анна!»
+  //   ?name=Анна%20и%20Петр      → «Дорогие Анна и Петр!»
+  //   ?name=семья%20Ерофеевых    → «Дорогая семья Ерофеевых!»
+  //   ?name=Ерофеевых            → «Дорогая семья Ерофеевых!» (фамилия на -ых/-их)
+  //   ?имя=Анна                  → кириллический параметр тоже читается
+  //   #name=...                  → имя после решётки тоже читается
+  // Пробелы: %20, +, сырой пробел. Двойное кодирование %2520 (так делают
+  // мессенджеры на телефонах) тоже раскрывается.
   function decodeVal(v) {
-    try { return decodeURIComponent(String(v).replace(/\+/g, '%20')); }
-    catch (e) { return String(v); }
+    v = String(v).replace(/\+/g, '%20');
+    try { v = decodeURIComponent(v); } catch (e) {}
+    try {
+      if (/%[0-9a-fA-F]{2}/.test(v)) v = decodeURIComponent(v); // второй проход для %2520
+    } catch (e) {}
+    return v;
   }
-  function readGuestNames() {
-    var q = window.location.search || '';
-    q = q.replace(/^\?/, '');
-    if (!q) return '';
+
+  var NAME_KEYS = ['name', 'names', 'guest', 'guests', 'имя', 'имена', 'гость', 'гости'];
+  function parseParams(str) {
     var vals = [], started = false;
-    q.split('&').forEach(function (piece) {
+    if (!str) return vals;
+    str.split('&').forEach(function (piece) {
       var eq = piece.indexOf('=');
-      var key = eq < 0 ? '' : piece.slice(0, eq).toLowerCase();
+      var rawKey = eq < 0 ? '' : piece.slice(0, eq);
+      var key;
+      try { key = decodeURIComponent(rawKey).toLowerCase(); } catch (e) { key = rawKey.toLowerCase(); }
       var val = eq < 0 ? piece : piece.slice(eq + 1);
       var dec = decodeVal(val);
-      if (key === 'name' || key === 'names' || key === 'guest' || key === 'guests' ||
-          key === encodeURIComponent('имя') || key === encodeURIComponent('имена')) {
-        vals.push(dec); started = true;
-      } else if (started && eq < 0 && dec) {
-        // кусок после «&» без знака «=» — продолжение имени («Анна & Петр»)
-        vals.push(dec);
-      }
+      if (NAME_KEYS.indexOf(key) > -1) { vals.push(dec); started = true; }
+      else if (started && eq < 0 && dec) { vals.push(dec); } // «Анна & Петр» без ключа
     });
-    return vals.join(' и ');
+    return vals;
   }
 
   var el = document.getElementById('greeting');
-  var raw = readGuestNames();
-  var name = raw.replace(/\s+/g, ' ').trim();
+  var vals = parseParams((window.location.search || '').replace(/^\?/, ''));
+  if (vals.length === 0) vals = parseParams((window.location.hash || '').replace(/^#/, ''));
+  var name = vals.join(' и ').replace(/\s+/g, ' ').trim();
+
   if (!name) { el.textContent = 'Дорогие гости!'; }
   else {
-    // Семья: ?name=семья Ерофеевых → «Дорогая семья Ерофеевых!»
-    var isFamily = /(^|\s)семья\b/i.test(name);
+    var words = name.split(' ');
+    var cleanWord = function (w) { return w.replace(/[.,!?;:]+/g, ''); };
     var prefix;
-    if (isFamily) {
-      name = name.replace(/(^|\s)семья\b/i, '$1семья'); // нормализуем регистр слова
+    var hasFamilyWord = words.some(function (w) { return cleanWord(w).toLowerCase() === 'семья'; });
+    var lastWord = cleanWord(words[words.length - 1]).toLowerCase();
+
+    // Семья: слово «семья» в любом месте ИЛИ одиночная фамилия на -ых/-их
+    if (hasFamilyWord || (words.length === 1 && /(ых|их)$/.test(lastWord))) {
+      if (!hasFamilyWord) name = 'семья ' + name;
       prefix = 'Дорогая';
     } else {
-      // Множественное число: «и», «&», «+», «|» отдельным словом или запятая
       var plural = /(^|\s)(и|&|\+|\|)(\s|$)|,/i.test(name);
       if (plural) { prefix = 'Дорогие'; }
       else {
-        var fn = name.split(' ')[0].toLowerCase().replace(/ё/g, 'е');
+        var fn = cleanWord(words[0]).toLowerCase().replace(/ё/g, 'е');
         var maleA = ['никита','илья','данила','фома','лука','кузьма','савва','гаврила','миша','влас','ерема',
           'дима','вова','даня','костя','леша','алеша','сеня','коля','боря','тиша','гриша','тоша','кеша','ваня','стася'];
         var femaleSpecial = ['любовь','нинель','рахиль','юдифь'];
